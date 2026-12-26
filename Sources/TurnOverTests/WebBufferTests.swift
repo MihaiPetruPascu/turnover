@@ -1177,6 +1177,43 @@ func webBufferTests() {
         }
     }
 
+    // 11 Dec 2026, the owner: TurnOver read a page through when it restarted and the browser came to the front; a page
+    // is read through only when it loads while it is in front.
+    test("page arrival: a page already loaded when found is announced, not read through; one still loading is read") {
+        @MainActor func arrival(loaded: Bool) -> Bool? {
+            var f = AXFixture(app: "Public sample", bundle: "test.arrival", recorded: "", root: 0, application: 1, focus: 0, nodes: [])
+            f.nodes = [
+                .init(id: 1, attrs: ["AXRole": .string("AXApplication"), "AXTitle": .string("Public sample"), "AXChildren": .elements([0])]),
+                .init(id: 0, attrs: ["AXRole": .string("AXWebArea"), "AXURL": .url("https://example.com/arrival"), "AXLoaded": .number(loaded ? 1 : 0),
+                                     "AXParent": .element(1), "AXChildren": .elements([10, 20, 30])]),
+                .init(id: 10, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("First line."), "AXParent": .element(0)]),
+                .init(id: 20, attrs: ["AXRole": .string("AXHeading"), "AXValue": .number(2), "AXParent": .element(0), "AXChildren": .elements([21])]),
+                .init(id: 21, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("Second part"), "AXParent": .element(20)]),
+                .init(id: 30, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("Last line."), "AXParent": .element(0)]),
+            ]
+            let saved = config.virtualBuffers.autoSayAllOnPageLoad
+            defer { config.virtualBuffers.autoSayAllOnPageLoad = saved; SayAll.stop() }
+            config.virtualBuffers.autoSayAllOnPageLoad = true
+            var reads: Bool?
+            // The page is announced as it is read in (withFixturePage).
+            withFixturePage(f) { _, page, _ in reads = page.readThroughOnArrival }
+            return reads
+        }
+        expect(arrival(loaded: true), false, "a page already loaded when found is announced, not read through")
+        expect(arrival(loaded: false), true, "a page still loading when found is read through")
+        // Brave, just after TurnOver started, had not yet said its page was loaded: a long-running app just come to the
+        // front has its page there already; a browser just launched is loading its page in front.
+        let saved = AXHandler.lastActivation
+        defer { AXHandler.lastActivation = saved }
+        let now = Date()
+        AXHandler.lastActivation = (42, now.addingTimeInterval(-0.3), now.addingTimeInterval(-600))
+        check(AXHandler.cameToFrontWithPageThere(pid: 42, now: now), "an app running for minutes, just come to the front")
+        check(!AXHandler.cameToFrontWithPageThere(pid: 43, now: now), "not another app")
+        check(!AXHandler.cameToFrontWithPageThere(pid: 42, now: now.addingTimeInterval(3)), "not seconds later")
+        AXHandler.lastActivation = (42, now.addingTimeInterval(-0.3), now.addingTimeInterval(-1))
+        check(!AXHandler.cameToFrontWithPageThere(pid: 42, now: now), "not a browser just launched")
+    }
+
     test("links: every link on a line is a stop; Find leaves the reading position on the match (25 Nov 2026)") {
         @MainActor func stops(_ buffer: WebBuffer, forward: Bool) -> [Int] {
             var out: [Int] = [], at = forward ? -1 : buffer.text.length + 1
