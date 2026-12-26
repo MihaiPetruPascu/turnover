@@ -24,20 +24,28 @@ open class Slider: TurnOverObject {
                                                     maximum: self.element.attr(kAXMaxValueAttribute) as? NSNumber)
             g.send()
             if atLimit { Tones.edge(); return }
+            API.focusTreeInterceptor?.sliderMoved = true
             _ = Poll.pumping(every: 0.02, limit: 0.4) { self.element.attr(kAXValueAttribute).map { "\($0)" } != before }
-            let now = self.element.string(kAXValueDescriptionAttribute).flatMap { $0.isEmpty ? nil : $0 } ?? self.element.attr(kAXValueAttribute).map { v -> String in
-                if let n = v as? NSNumber { let d = n.doubleValue; return d == d.rounded() ? String(Int(d)) : String(format: "%.1f", d) }
-                return "\(v)"
-            }
-            guard let now else { return }
+            guard let now = self.valueNow() else { return }
             if now == before { Tones.edge(); return }
             // The app may say it itself (a value change it posts, read as "67 percent"): a moment for that, then
             // only if nothing was said.
             _ = Poll.pumping(every: 0.02, limit: 0.15) { Speech.lastSpoken != spokenBefore }
             if Speech.lastSpoken != spokenBefore { return }
             Speech.cancel()
+            // The app's own value change can be waiting behind this key: the same news, not said again. Spotify's volume
+            // said "60 percent" twice at each arrow (15 Dec 2026).
+            TurnOverObject.lastValueSaid = (self.element, now, Date())
             Speech.speakMessage(now)
         }
+    }
+
+    /// The value after a key, read afresh, in the words its value change is said in.
+    private func valueNow() -> String? { ObjectFactory.make(element).value }
+
+    open override func event_valueChange() {
+        API.focusTreeInterceptor?.sliderMoved = true
+        super.event_valueChange()
     }
 
     /// True when the key can only push the slider further than its minimum or maximum, so its value cannot change.
