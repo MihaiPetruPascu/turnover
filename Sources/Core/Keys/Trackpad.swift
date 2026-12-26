@@ -22,8 +22,7 @@
 //   double tap, double click      activate (the item explored to, else the item)
 //   split tap                     activate: one finger resting on an item, another tapping
 //   one finger resting, moving    explore: what is under it, the trackpad standing for the window
-//   two-finger turn               the rotor: characters, words, lines, window spots; on a page the
-//                                 headings, links, form controls, tables, landmarks and frames it has
+//   two-finger turn               the rotor (QuickRotor.swift), the same as the keyboard's
 //   flick down / up               next / previous by the rotor, moving the cursor only; on a slider or stepper,
 //                                 less / more
 //   the turn with a key held      Control: the voice's rate; Option: its pitch; Command: its volume (speechTurn)
@@ -101,144 +100,6 @@ public enum Trackpad {
     }
 
     // MARK: Gestures
-
-    /// Where a rotor kind is offered: `found` only where the page or document has one, `window` only off a page.
-    nonisolated public enum RotorPlace: Sendable { case everywhere, found, window }
-    /// VoiceOver's rotor on the trackpad: what flick down and up move by.
-    nonisolated static let rotor: [(name: String, next: String, previous: String, place: RotorPlace)] = [
-        ("characters", "rightArrow", "leftArrow", .everywhere),
-        ("words", "option+rightArrow", "option+leftArrow", .everywhere),
-        ("lines", "downArrow", "upArrow", .everywhere),
-        ("headings", "turnover+command+h", "turnover+command+shift+h", .found),
-        ("links", "turnover+command+l", "turnover+command+shift+l", .found),
-        ("form controls", "turnover+command+j", "turnover+command+shift+j", .found),
-        ("tables", "turnover+command+t", "turnover+command+shift+t", .found),
-        ("landmarks", "", "", .found),   // no key of VoiceOver's: moveByLandmark
-        ("frames", "turnover+command+f", "turnover+command+shift+f", .found),
-        ("window spots", "turnover+]", "turnover+[", .window),
-    ]
-    nonisolated private static func offers(_ kind: String, onPage: Bool, has: (String) -> Bool) -> Bool {
-        switch rotor.first(where: { $0.name == kind })?.place {
-        case .everywhere: return true
-        case .window: return !onPage
-        case .found: return has(kind)
-        case nil: return false
-        }
-    }
-    /// The kind in use: the one chosen, or lines where that one isn't offered (window spots, on a page). Pure.
-    nonisolated public static func rotorKind(chosen: String, onPage: Bool, has: (String) -> Bool) -> String {
-        offers(chosen, onPage: onPage, has: has) ? chosen : "lines"
-    }
-    /// The kind one step of a turn on, past those there are none of here. `has` is asked only as far as the turn goes. Pure.
-    nonisolated public static func rotorStep(from chosen: String, clockwise: Bool, onPage: Bool, has: (String) -> Bool) -> String {
-        let kinds = rotor.map(\.name)
-        var at = kinds.firstIndex(of: rotorKind(chosen: chosen, onPage: onPage, has: has)) ?? 0
-        for _ in kinds {
-            at = (at + (clockwise ? 1 : kinds.count - 1)) % kinds.count
-            if offers(kinds[at], onPage: onPage, has: has) { break }
-        }
-        return kinds[at]
-    }
-    /// Kept when the place doesn't offer it, so going back to a page finds it again.
-    private static var rotorChosen = "lines"
-    private static var onPage: Bool { API.focusTreeInterceptor != nil }
-
-    /// Whether there is one of these to go to (26 Dec 2026: headings, links and tables were offered in windows with
-    /// none). On a page the page is asked (under a millisecond a kind); one that doesn't answer keeps the kind. Off a
-    /// page only a document with its own commands for them (Word), as VoiceOver's rotor has them only on the web.
-    private static func hasHere(_ kind: String) -> Bool {
-        let kinds = ["headings": ("AXHeadingSearchKey", "nextHeading"), "links": ("AXLinkSearchKey", "nextLink"), "form controls": ("AXControlSearchKey", "nextFormField"),
-                     "tables": ("AXTableSearchKey", "nextTable"), "landmarks": ("AXLandmarkSearchKey", ""), "frames": ("AXFrameSearchKey", "")]
-        guard let (searchKey, script) = kinds[kind] else { return false }
-        guard let page = API.focusTreeInterceptor else { return !script.isEmpty && ScriptHandler.findScript(named: script) != nil }
-        return page.pageSilent || page.bridge.contains(key: searchKey) != false
-    }
-
-    /// A flick down or up by the rotor.
-    private static func moveByRotor(forward: Bool) {
-        let kind = rotorKind(chosen: rotorChosen, onPage: onPage, has: hasHere)
-        if kind == "landmarks" { moveByLandmark(forward: forward); return }
-        // VO-Down and VO-Up: the line in text or on a page, elsewhere the item below or above. An arrow sent to the
-        // app moved the selection in a list and opened folders in a tree (26 Dec 2026); VoiceOver's only moves its cursor.
-        if kind == "lines" { press(forward ? "turnover+downArrow" : "turnover+upArrow"); return }
-        if kind == "characters" || kind == "words", !inText { readItem(byWord: kind == "words", forward: forward); return }
-        if kind == "characters" || kind == "words" {
-            let landed = !steppingInText
-            steppingInText = true
-            if landed, forward, let page = API.focusTreeInterceptor, !page.passThrough, ObjectNavigator.shared.isWithin(page.webArea),
-               readHere(page, kind == "words" ? .word : .character) { return }
-        }
-        guard let r = rotor.first(where: { $0.name == kind }) else { return }
-        press(forward ? r.next : r.previous)
-    }
-
-    /// The cursor is in text that arrows move through: a page being browsed, or the text the keyboard is in.
-    private static var inText: Bool {
-        if let page = API.focusTreeInterceptor, !page.passThrough, ObjectNavigator.shared.isWithin(page.webArea) { return true }
-        guard let f = API.focusObject, f.hasNavigableText else { return false }
-        return ObjectNavigator.shared.element == nil || ObjectNavigator.shared.isWithin(f.element)
-    }
-
-    /// Whether the last gesture went through characters or words; any other one lands the cursor afresh.
-    private static var steppingInText = false
-
-    /// The first flick down on a page after landing on something reads its first word or character: it went on to the
-    /// second one, and the first was never heard (26 Dec 2026). False where there is none here, and the flick moves on.
-    package static func readHere(_ page: BrowseModeDocument, _ unit: TextUnit) -> Bool {
-        guard let here = page.caretInfo() else { return false }
-        here.expand(unit)
-        guard !here.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        SayAll.stop()
-        Speech.cancel()
-        page.speakUnit(unit)
-        return true
-    }
-
-    /// An item's own text, without its role and states ("Send", not "Send, button"), as the words of it are gone through.
-    package static func ownText(_ e: AXUIElement) -> String {
-        let item = ObjectFactory.make(e)
-        let secure = e.string(kAXSubroleAttribute) == "AXSecureTextField"
-        var parts: [String] = []
-        for part in [item.name, secure ? "" : item.value ?? ""] where !part.isEmpty && !parts.contains(part) { parts.append(part) }
-        return parts.isEmpty ? ObjectNavigator.words(e) : parts.joined(separator: " ")
-    }
-
-    private static var itemText: (element: AXUIElement, text: ItemText)?
-
-    /// The characters or words of the item in the cursor, which stays on it: the next flick right goes on to the next item.
-    private static func readItem(byWord: Bool, forward: Bool) {
-        guard let e = ObjectNavigator.shared.element else { Tones.edge(); return }
-        let words = ownText(e)
-        var at = itemText.flatMap { CFEqual($0.element, e) && $0.text.string == words ? $0.text : nil } ?? ItemText(words)
-        let unit = at.step(byWord: byWord, forward: forward)
-        itemText = (e, at)
-        guard let unit else { Tones.edge(); return }
-        Speech.cancel()
-        if byWord { Speech.speakText(unit) } else { Speech.speakSpelling(unit) }
-    }
-
-    private static func moveByLandmark(forward: Bool) {
-        guard let page = API.focusTreeInterceptor, let kind = BrowseModeDocument.quickNav.first(where: { $0.name == "Landmark" }) else { Tones.edge(); return }
-        if page.passThrough { page.setPassThrough(false, announce: true) }
-        page.quickNav(kind, forward: forward)
-    }
-
-    /// A rotor kind as spoken (the kinds stay English: they are the table's keys).
-    static func rotorName(_ kind: String) -> String {
-        switch kind {
-        case "characters": return String(localized: "characters", comment: "A trackpad rotor kind")
-        case "words": return String(localized: "words", comment: "A trackpad rotor kind")
-        case "lines": return String(localized: "lines", comment: "A trackpad rotor kind")
-        case "headings": return String(localized: "headings", comment: "A trackpad rotor kind")
-        case "links": return String(localized: "links", comment: "A trackpad rotor kind")
-        case "form controls": return String(localized: "form controls", comment: "A trackpad rotor kind")
-        case "tables": return String(localized: "tables", comment: "A trackpad rotor kind")
-        case "landmarks": return String(localized: "landmarks", comment: "A rotor kind")
-        case "frames": return String(localized: "frames", comment: "A trackpad rotor kind")
-        case "window spots": return String(localized: "window spots", comment: "A trackpad rotor kind: the parts of a window, such as its sidebar and toolbar")
-        default: return kind
-        }
-    }
 
     /// NVDA's touch modes (the Windows style): what one-finger flicks move by.
     nonisolated(unsafe) static var textMode = false
@@ -367,16 +228,12 @@ public enum Trackpad {
             } else if let place { explore(place) }   // a quick drag: where it ended
             return
         }
-        if line != "G flick-down 1", line != "G flick-up 1" { steppingInText = false; itemText = nil }
+        if line != "G flick-down 1", line != "G flick-up 1" { QuickRotor.landed() }
         switch line {
         case "R cw", "R ccw":
-            rotorChosen = rotorStep(from: rotorChosen, clockwise: line == "R cw", onPage: onPage, has: hasHere)
-            Speech.cancel()
-            Tones.rotorMoved(forward: line == "R cw")
-            // Outside text the lines are the items above and below, which VoiceOver's rotor calls Navigation.
-            Speech.speakMessage(rotorChosen == "lines" && !inText ? String(localized: "navigation", comment: "A group of commands in the key list") : rotorName(rotorChosen))
+            QuickRotor.step(line == "R cw" ? 1 : -1)
         case "G flick-down 1", "G flick-up 1":
-            if !ObjectNavigator.shared.adjust(line) { moveByRotor(forward: line == "G flick-down 1") }
+            if !ObjectNavigator.shared.adjust(line) { QuickRotor.move(forward: line == "G flick-down 1", press: press) }
         case "G flick-up 3", "G flick-down 3", "G flick-left 3", "G flick-right 3":
             if let to = scrolling(for: line) { scroll(sideways: to.sideways, forward: to.forward) }
         case "G tap 1":
@@ -609,26 +466,6 @@ public struct TouchLine {
             across = dx >= dy
         }
         return across == true ? CGPoint(x: p.x, y: s.y) : CGPoint(x: s.x, y: p.y)
-    }
-}
-
-/// Going through an item's own words a character or a word at a time, without a key sent to the app.
-nonisolated public struct ItemText {
-    public let string: String
-    private var at: Range<String.Index>?
-
-    public init(_ string: String) { self.string = string }
-
-    /// The next or previous one, or nil at the end (the place is kept).
-    public mutating func step(byWord: Bool, forward: Bool) -> String? {
-        let units = byWord ? string.split(whereSeparator: \.isWhitespace).map { $0.startIndex..<$0.endIndex }
-                           : string.indices.map { $0..<string.index(after: $0) }
-        let next: Range<String.Index>?
-        if let at { next = forward ? units.first { $0.lowerBound >= at.upperBound } : units.last { $0.upperBound <= at.lowerBound } }
-        else { next = forward ? units.first : nil }
-        guard let next else { return nil }
-        at = next
-        return String(string[next])
     }
 }
 

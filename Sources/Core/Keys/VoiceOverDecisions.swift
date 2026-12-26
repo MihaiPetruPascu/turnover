@@ -183,8 +183,8 @@ extension VoiceOverKeysPlugin {
         // The rotor without opening it: the kind with Left and Right, the items with Up and Down (QuickRotor.swift).
         add("rotorNextKind", String(localized: "The rotor's next kind: headings, links, form controls, tables… (VO-Command-Right)", comment: "A command, as the key list and keyboard help say it"), ["kb:turnover+command+rightArrow"]) { _ in QuickRotor.step(1) }
         add("rotorPreviousKind", String(localized: "The rotor's previous kind (VO-Command-Left)", comment: "A command, as the key list and keyboard help say it"), ["kb:turnover+command+leftArrow"]) { _ in QuickRotor.step(-1) }
-        add("rotorNextItem", String(localized: "The next item of the rotor's kind (VO-Command-Down)", comment: "A command, as the key list and keyboard help say it"), ["kb:turnover+command+downArrow"]) { g in QuickRotor.move(forward: true, gesture: g) }
-        add("rotorPreviousItem", String(localized: "The previous item of the rotor's kind (VO-Command-Up)", comment: "A command, as the key list and keyboard help say it"), ["kb:turnover+command+upArrow"]) { g in QuickRotor.move(forward: false, gesture: g) }
+        add("rotorNextItem", String(localized: "The next item of the rotor's kind (VO-Command-Down)", comment: "A command, as the key list and keyboard help say it"), ["kb:turnover+command+downArrow"]) { _ in QuickRotor.move(forward: true) }
+        add("rotorPreviousItem", String(localized: "The previous item of the rotor's kind (VO-Command-Up)", comment: "A command, as the key list and keyboard help say it"), ["kb:turnover+command+upArrow"]) { _ in QuickRotor.move(forward: false) }
         // 10, 11. VoiceOver Utility and the Tutorial.
         // VoiceOver Utility itself (18 Oct 2026: "vo f8 needs to be returned to opening voiceover utility");
         // TurnOver's settings are Command Control Comma, S.

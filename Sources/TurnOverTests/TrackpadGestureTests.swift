@@ -4,8 +4,6 @@
 import Foundation
 import CoreGraphics
 import TurnOverCore
-import TurnOverAX
-import AXFixtures
 
 func trackpadGestureTests() {
     test("trackpad: a tap and a double-tap carry where they were, other lines are left as they are") {
@@ -41,21 +39,6 @@ func trackpadGestureTests() {
     test("trackpad: one finger right and left are the next and previous item") {
         expect(Trackpad.key(for: "G flick-right 1", windows: false), "turnover+rightArrow", "right")
         expect(Trackpad.key(for: "G flick-left 1", windows: false), "turnover+leftArrow", "left")
-    }
-    test("trackpad: the rotor offers only what is there, and a turn goes round") {
-        func turn(_ clockwise: Bool, onPage: Bool, _ here: Set<String>) -> [String] {
-            var at = "lines", seen: [String] = []
-            repeat { at = Trackpad.rotorStep(from: at, clockwise: clockwise, onPage: onPage) { here.contains($0) }; seen.append(at) } while at != "lines" && seen.count < 20
-            return seen
-        }
-        expect(turn(true, onPage: false, []), ["window spots", "characters", "words", "lines"], "a window")
-        expect(turn(false, onPage: false, []), ["words", "characters", "window spots", "lines"], "a window, the other way")
-        expect(turn(true, onPage: true, ["links", "headings"]), ["headings", "links", "characters", "words", "lines"], "a page with headings and links")
-        expect(turn(true, onPage: true, []), ["characters", "words", "lines"], "a page of plain text")
-        expect(turn(true, onPage: true, ["headings", "links", "form controls", "tables", "landmarks", "frames"]).count, 9, "a page with everything")
-        expect(Trackpad.rotorKind(chosen: "headings", onPage: false) { _ in false }, "lines", "headings chosen on a page, then a window without them")
-        expect(Trackpad.rotorKind(chosen: "headings", onPage: true) { $0 == "headings" }, "headings", "and back on the page")
-        expect(Trackpad.rotorKind(chosen: "window spots", onPage: true) { _ in true }, "lines", "window spots, on a page")
     }
     test("trackpad: with Shift a drag keeps to a line, and no gesture is the rotor's") {
         for flick in ["G flick-down 1", "G flick-up 1", "G flick-left 1", "G flick-right 1", "E 0.500 0.500"] {
@@ -100,48 +83,5 @@ func trackpadGestureTests() {
         check(shift.shift && !shift.other, "Shift held")
         check(HeldModifiers.held(pressed: .maskShift, system: [.maskShift, .maskAlternate]).other == false, "Shift held, Option left behind")
         check(HeldModifiers.held(pressed: .maskCommand, system: []).other == false, "a release that was missed")
-    }
-    test("trackpad: the rotor reads an item's words and characters, and stops at its ends") {
-        var text = ItemText("New Folder, group")
-        expect(text.step(byWord: true, forward: false), nil, "nothing before the start")
-        expect([true, true, true, true, false].map { text.step(byWord: true, forward: $0) }, ["New", "Folder,", "group", nil, "Folder,"], "words")
-        expect(text.step(byWord: false, forward: false), " ", "the character before the word")
-        expect(text.step(byWord: false, forward: false), "w", "and on")
-        var empty = ItemText("")
-        expect(empty.step(byWord: false, forward: true), nil, "no words")
-    }
-    test("trackpad: words on a page start with the first one of what the cursor landed on") {
-        AXReplay.load(.init(app: "Words", bundle: "test.trackpad.words", recorded: "synthetic", root: 0, application: nil, focus: 0, nodes: [
-            .init(id: 0, attrs: ["AXRole": .string("AXWebArea"), "AXURL": .url("https://example.com/words"), "AXChildren": .elements([1, 2])]),
-            .init(id: 1, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("Alpha beta"), "AXParent": .element(0)]),
-            .init(id: 2, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("Gamma delta"), "AXParent": .element(0)]),
-        ]))
-        let sink = Speech.sink
-        var said: [String] = []
-        Speech.sink = { said.append($0) }
-        defer { Speech.sink = sink; AXReplay.unload() }
-        let root = AXReplay.element(0)
-        let buffer = WebBuffer(webArea: root)
-        let page = BrowseModeDocument(webArea: root, buffer: buffer)
-        waitForBuffer(buffer)
-        BrowseModeHandler.shared.adopt(page)
-        API.setFocusObject(ObjectFactory.make(root), ancestors: [], interceptor: page)
-        defer { API.setFocusObject(nil, ancestors: []); BrowseModeHandler.shared.forget(pid: root.pid) }
-        page.position = buffer.text.range(of: "Gamma").location
-        check(Trackpad.readHere(page, .word), "a word is there")
-        expect(said.last?.trimmingCharacters(in: .whitespaces), "Gamma", "the first word, not the second")
-        expect(page.position, buffer.text.range(of: "Gamma").location, "the place is kept, so the next flick is the second word")
-    }
-    test("trackpad: an item's words are its text, not its role, and never a password") {
-        AXReplay.load(.init(app: "Items", bundle: "test.trackpad.items", recorded: "synthetic", root: 0, application: nil, focus: 0, nodes: [
-            .init(id: 0, attrs: ["AXRole": .string("AXWindow"), "AXChildren": .elements([1, 2, 3])]),
-            .init(id: 1, attrs: ["AXRole": .string("AXButton"), "AXTitle": .string("Send now"), "AXParent": .element(0)]),
-            .init(id: 2, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("New Folder"), "AXParent": .element(0)]),
-            .init(id: 3, attrs: ["AXRole": .string("AXTextField"), "AXSubrole": .string("AXSecureTextField"), "AXTitle": .string("Password"), "AXValue": .string("hidden"), "AXParent": .element(0)]),
-        ]))
-        defer { AXReplay.unload() }
-        expect(Trackpad.ownText(AXReplay.element(1)), "Send now", "a button")
-        expect(Trackpad.ownText(AXReplay.element(2)), "New Folder", "a text")
-        check(!Trackpad.ownText(AXReplay.element(3)).contains("hidden"), "a password field")
     }
 }
