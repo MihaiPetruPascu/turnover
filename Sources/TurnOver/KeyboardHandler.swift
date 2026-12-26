@@ -422,6 +422,7 @@ nonisolated final class KeyboardHandler: @unchecked Sendable {
         if event.getIntegerValueField(.eventSourceUserData) == Self.marker { return Unmanaged.passUnretained(event) }
         let code = event.getIntegerValueField(.keyboardEventKeycode)
         let sourceFlags = event.flags
+        if type == .flagsChanged { HeldModifiers.pressed.value = sourceFlags.rawValue }
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if type == .keyUp, Self.arrowNames[code] != nil { arrowDownWhileOff.up(code: code) }
         // Observe native state even when direct-app routing bypasses reader commands.
