@@ -1171,9 +1171,19 @@ func webBufferTests() {
             .init(id: 41, attrs: ["AXRole": .string("AXGroup"), "AXParent": .element(40), "AXChildren": .elements([410])]),
             .init(id: 410, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("• Cherry"), "AXParent": .element(41)]),
         ]
-        withFixturePage(f) { buffer, _, text in
-            let lines = buffer.lines.map { text.substring(with: NSRange(location: $0.start, length: $0.end - $0.start)) }
-            expect(lines, ["• Apple", "• Banana", "1. First", "• Cherry"], "each item with its bullet or number, once")
+        // In VoiceOver's order each list's start and end are lines of their own; the items are the same in both.
+        let saved = config.documentFormatting.roleOrder
+        defer { config.documentFormatting.roleOrder = saved }
+        let end = WebTextInfo.leaving(Role.list.displayString)
+        for (order, ends) in [("before", 0), ("after", 3)] {
+            config.documentFormatting.roleOrder = order
+            withFixturePage(f) { buffer, _, text in
+                let lines = buffer.lines.map { text.substring(with: NSRange(location: $0.start, length: $0.end - $0.start)) }
+                let items = ["• Apple", "• Banana", "1. First", "• Cherry"]
+                expect(lines.filter { items.contains($0) }, items, "\(order): each item with its bullet or number, once: \(lines)")
+                expect(lines.count, items.count + 2 * ends, "\(order): nothing but the items and the lists' own lines: \(lines)")
+                expect(lines.filter { $0 == end }.count, ends, "\(order): the lists' ends")
+            }
         }
     }
 
@@ -1838,7 +1848,7 @@ func webBufferTests() {
             let link = Role.link.displayString, endLink = WebTextInfo.leaving(link)
             page.position = 0
             _ = press("moveByLine_back")
-            // The buffer puts a space between two links with none (in the second): not a boundary, left out here.
+            // The buffer puts a space between two links with none (in neither): not a boundary, left out here.
             let space = "space"
             var heard: [String] = []
             while heard.count < 30, page.position < text.length - 1 { heard.append(press("moveByCharacter_forward")) }
@@ -1856,15 +1866,17 @@ func webBufferTests() {
                 expect(Array(back[(i + 1)...(i + 2)]), [link, endLink], "c, link, end of link, b: \(back)")
                 check(back[i + 3].lowercased().hasSuffix("b"), "then b: \(back)")
             } else { check(false, "c is read back: \(back)") }
+            // The space between the two links is in neither, so it is a press of its own between their stops.
+            @MainActor func pastSpace(_ name: String) -> String { let s = press(name); return s == space ? press(name) : s }
             // From the second stop, the press back says the first again, and the next one back reads b.
             page.position = 0
             _ = press("moveByLine_back")
             var n = 0, before = ""
-            while n < 30 { let now = press("moveByCharacter_forward"); if now == link, before == endLink { break }; before = now; n += 1 }
-            expect(press("moveByCharacter_back"), endLink, "back from link: end of link")
-            check(press("moveByCharacter_back").lowercased().hasSuffix("b"), "back again: b")
-            expect(press("moveByCharacter_forward"), endLink, "forward again: end of link")
-            expect(press("moveByCharacter_forward"), link, "then link")
+            while n < 30 { let now = pastSpace("moveByCharacter_forward"); if now == link, before == endLink { break }; before = now; n += 1 }
+            expect(pastSpace("moveByCharacter_back"), endLink, "back from link: end of link")
+            check(pastSpace("moveByCharacter_back").lowercased().hasSuffix("b"), "back again: b")
+            expect(pastSpace("moveByCharacter_forward"), endLink, "forward again: end of link")
+            expect(pastSpace("moveByCharacter_forward"), link, "then link")
             // By word: the same stops, one a press.
             page.position = 0
             _ = press("moveByLine_back")
