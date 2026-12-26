@@ -957,6 +957,39 @@ func webBufferTests() {
         waitForBuffer(buffer)
     }
 
+    // 15 Dec 2026: Brave and Claude, read 0.2 s after they came to the front, gave headings without their levels.
+    test("headings: a page read before its headings had levels is read again for them") {
+        let delay = BrowseModeDocument.wholeTreeDelay
+        defer { BrowseModeDocument.wholeTreeDelay = delay }
+        BrowseModeDocument.wholeTreeDelay = 0.2
+        func page(level: Double?) -> AXFixture {
+            var heading: [String: AXFixture.Value] = ["AXRole": .string("AXHeading"), "AXParent": .element(0), "AXChildren": .elements([20])]
+            if let level { heading["AXValue"] = .number(level) }
+            return AXFixture(app: "Public sample", bundle: "test.heading", recorded: "", root: 0, application: 1, focus: 0, nodes: [
+                .init(id: 1, attrs: ["AXRole": .string("AXApplication"), "AXTitle": .string("Public sample"), "AXChildren": .elements([0])]),
+                .init(id: 0, attrs: ["AXRole": .string("AXWebArea"), "AXURL": .url("https://example.com/heading"), "AXParent": .element(1), "AXChildren": .elements([10])]),
+                .init(id: 10, attrs: heading),
+                .init(id: 20, attrs: ["AXRole": .string("AXStaticText"), "AXValue": .string("Title."), "AXParent": .element(10)]),
+            ])
+        }
+        withFixturePage(page(level: 2)) { buffer, _, _ in expect(buffer.headingWithoutLevel, false, "the level is known") }
+        withFixturePage(page(level: nil)) { buffer, document, _ in
+            expect(buffer.headingWithoutLevel, true, "no level yet")
+            // The first request was lost: the page is read again without levels, and asked for once more.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            waitForBuffer(buffer)
+            expect(buffer.headingWithoutLevel, true, "still none")
+            AXReplay.load(page(level: 2))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+            waitForBuffer(buffer)
+            expect(buffer.headingWithoutLevel, false, "read again with its level")
+            var said = ""
+            Speech.sink = { said += $0 }
+            document.script(named: "topOfDocument")?.handler(KeyboardGesture(identifier: "kb:control+home")!)
+            check(said.contains(Phrases.headingLevel(2)), "its level is said: \(said)")
+        }
+    }
+
     test("links: every link on a line is a stop; Find leaves the reading position on the match (25 Nov 2026)") {
         @MainActor func stops(_ buffer: WebBuffer, forward: Bool) -> [Int] {
             var out: [Int] = [], at = forward ? -1 : buffer.text.length + 1

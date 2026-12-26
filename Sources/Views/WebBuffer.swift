@@ -63,6 +63,17 @@ public final class WebBuffer {
     /// The publication's elements, answered from its collection.
     private func inPublication<Value>(_ body: () -> Value) -> Value { snapshot.accessibility.with(body) }
     public var text: NSString { snapshot.text }
+    /// Whether the page has headings and none of them says its level: Chromium has not given the page's whole tree yet
+    /// (BrowseModeHeadingLevels).
+    package var headingWithoutLevel: Bool {
+        var found = false
+        for (_, node) in snapshot.accessibility.nodes {
+            guard case .string("AXHeading")? = node.attributes[kAXRoleAttribute] else { continue }
+            if case .number(let level)? = node.attributes[kAXValueAttribute], level >= 1 { return false }
+            found = true
+        }
+        return found
+    }
     public var lines: [Line] { snapshot.lines }
     public var segments: [Segment] { snapshot.segments }
     public var containers: [(start: Int, end: Int, element: AXUIElement)] { snapshot.containers }
