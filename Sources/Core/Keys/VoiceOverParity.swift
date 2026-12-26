@@ -605,10 +605,10 @@ extension VoiceOverKeysPlugin {
 }
 
 /// VoiceOver's arrow-key Quick Nav (the parity audit, 13 Oct 2026): Left and Right move the VoiceOver cursor; Up and
-/// Down move by the Quick Nav rotor's kind (headings, links … on a page) or to the item above and below; two arrows
+/// Down move by the rotor's kind (QuickRotor.swift), or to the item above and below; two arrows
 /// together are VoiceOver's chords:
 ///   Up and Down: the item's default action. Right and Down: interact. Left and Down: stop interacting.
-///   Right and Up / Left and Up: the next / previous Quick Nav rotor kind. Left and Right: Quick Nav off.
+///   Right and Up / Left and Up: the rotor's next / previous kind. Left and Right: Quick Nav off.
 /// On a web page it works in browse mode too (Left and Right by item, Up and Down by the rotor's kind), as VoiceOver
 /// users use it most there; not while typing in a field.
 public enum ArrowQuickNav {
@@ -616,15 +616,6 @@ public enum ArrowQuickNav {
     /// Read by the keyboard thread: whether the arrows are Quick Nav's at this moment (refreshed on the main thread).
     nonisolated public static let applies = Locked(false)
     private static var timer: Timer?
-    /// The Quick Nav rotor's kind on pages: nil is item by item.
-    private static var kind: Int?
-    static let kinds = ["Heading", "Link", "Control", "Table", "List", "Landmark", "Graphic", "Button"]
-    static var kindNames: [String] {
-        [String(localized: "Headings", comment: "A rotor kind"), String(localized: "Links", comment: "A rotor kind"), String(localized: "Form controls", comment: "A rotor kind"),
-         String(localized: "Tables", comment: "A rotor kind"), String(localized: "Lists", comment: "A rotor kind"), String(localized: "Landmarks", comment: "A rotor kind"),
-         String(localized: "Images", comment: "A rotor kind"), String(localized: "Buttons", comment: "A rotor kind")]
-    }
-
     /// On is on everywhere, as VoiceOver's: in a text field too the arrows are Quick Nav's until it is turned off
     /// (it stood aside in text, so Quick Nav "didn't work" in Claude's prompt, 17 Oct 2026).
     static var isActiveHere: Bool { on && config.general.macKeys }
@@ -716,15 +707,17 @@ public enum ArrowQuickNav {
     }
 
     static func run(_ key: String) {
-        if let d = API.focusTreeInterceptor, !d.passThrough {
-            switch key {
-            case "leftArrow": d.move(.line, -1)
-            case "rightArrow": d.move(.line, 1)
-            default:
-                let down = key == "downArrow"
-                if let k = kind, let q = BrowseModeDocument.voiceOverQuickNav.first(where: { $0.name == kinds[k] }) { d.quickNav(q, forward: down) }
-                else { d.move(.line, down ? 1 : -1) }
+        // Up and Down go by the rotor; by lines, as they always have.
+        if key == "upArrow" || key == "downArrow" {
+            QuickRotor.move(forward: key == "downArrow") { asked in
+                if asked == "turnover+downArrow" || asked == "turnover+upArrow" { step(key) } else { QuickRotor.run(asked) }
             }
+        } else { step(key) }
+    }
+
+    private static func step(_ key: String) {
+        if let d = API.focusTreeInterceptor, !d.passThrough {
+            d.move(.line, key == "leftArrow" || key == "upArrow" ? -1 : 1)
             return
         }
         switch key {
@@ -750,13 +743,7 @@ public enum ArrowQuickNav {
         case ["rightArrow", "downArrow"]: ObjectNavigator.shared.interact()
         case ["leftArrow", "downArrow"]: ObjectNavigator.shared.stopInteracting()
         case ["rightArrow", "upArrow"], ["leftArrow", "upArrow"]:
-            guard page != nil else { Speech.speakMessage(String(localized: "no Quick Nav kinds here", comment: "Spoken message")); return }
-            let forward = pair.contains("rightArrow")
-            let n = kinds.count + 1   // and "item by item"
-            let at = (kind.map { $0 + 1 } ?? 0)
-            let next = (at + (forward ? 1 : n - 1)) % n
-            kind = next == 0 ? nil : next - 1
-            Speech.speakMessage(kind.map { kindNames[$0] } ?? String(localized: "Items", comment: "Spoken message"))
+            QuickRotor.step(pair.contains("rightArrow") ? 1 : -1)
         case ["leftArrow", "rightArrow"]: toggle()
         default: break
         }
