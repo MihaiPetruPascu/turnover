@@ -88,6 +88,35 @@ final class WordTextInfo: AXTextInfo {
     static func isTableStandIn(_ text: String) -> Bool {
         text.range(of: #"^\s*Table, \d+ Rows, \d+ Columns"#, options: .regularExpression) != nil
     }
+    /// Word's maths mark on the character before or after this position: the caret is in or beside an equation, where
+    /// Word keeps the accessibility caret still (WordEquation). Word gives the mark only to a read that holds the whole
+    /// equation: two characters, or the first 60 of a 66-character equation, came back unmarked (1 Dec 2026). So the
+    /// read is the caret's line and 300 characters either side, at most 2000.
+    /// The equation's words in the page (Word's maths speech, "cap A squared plus …") when the caret touches one,
+    /// else nil. They change when the equation is edited, so they tell whether a structure read before still holds.
+    func equationMark() -> String? {
+        let n = storyLength(), c = start
+        guard n > 0 else { return nil }
+        let line = lineOffsets(c)
+        let a = max(0, min(line?.0 ?? c, c - 300)), b = min(n, max(line?.1 ?? c, c + 300), a + 2000)
+        guard b > a, let s = textElement.param(kAXAttributedStringForRangeParameterizedAttribute, axRangeValue(a, b - a)) as? NSAttributedString else { return nil }
+        for r in Self.mathsRanges(in: s) where WordMaths.touches(caret: c, ranges: [NSRange(location: r.location + a, length: r.length)]) {
+            return "\(r.location + a):" + (s.string as NSString).substring(with: r)
+        }
+        return nil
+    }
+    /// The ranges an attributed read marks as an equation (Word's "Maths" annotation), relative to the read.
+    static func mathsRanges(in s: NSAttributedString) -> [NSRange] {
+        var out: [NSRange] = []
+        s.enumerateAttribute(NSAttributedString.Key("AXAnnotation"), in: NSRange(location: 0, length: s.length)) { v, r, _ in
+            if ((v as? [[String: Any]]) ?? []).contains(where: { ($0["AXAnnotationLabel"] as? String).map(WordMaths.isMathsLabel) == true }) { out.append(r) }
+        }
+        return out
+    }
+    /// Not Word's maths mark: its words are the equation the line already reads (WordMaths).
+    override func annotations() -> [(label: String, text: String)] {
+        WordMaths.lineAnnotations(super.annotations())
+    }
     /// Word puts the paragraph style in AXCustom ("Heading 1", "Paragraph"); NVDA says "heading level 1" as a line is read.
     override func controlFieldSpeech() -> (prefix: [String], text: String?) {
         pendingTones.removeAll()
@@ -119,7 +148,10 @@ final class WordTextInfo: AXTextInfo {
             case .speech: prefix.append(String(localized: "comment", comment: "A Word comment, as a kind of thing to find"))
             }
         }
-        for label in labels {
+        // An equation's mark is not an error: "equation" once, by itself, not under the spelling setting.
+        let maths = WordMaths.split(labels: labels)
+        if maths.isEquation, let p = WordMaths.equationPrefix(areaDescription: textElement.string(kAXDescriptionAttribute)) { prefix.append(p) }
+        for label in maths.others {
             switch config.documentFormatting.spellingErrors {
             case .off: break
             case .tone: pendingTones.append { Tones.spellingError() }

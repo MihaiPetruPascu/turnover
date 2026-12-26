@@ -13,6 +13,26 @@ final class WordDocument: EditableText {
 
     var module: WordAppModule? { appModule as? WordAppModule }
 
+    /// Plain Left and Right in or beside an equation: Word keeps the accessibility caret still there, so its own
+    /// AppleScript says where the caret went (WordEquationReader). Elsewhere, and once the caret has left the
+    /// equation, the usual reading.
+    override func caretMovement(_ gesture: KeyboardGesture, _ unit: TextUnit) {
+        guard unit == .character, gesture.modifiers.isEmpty, ["leftArrow", "rightArrow"].contains(gesture.keyName),
+              let module, let info = try? makeTextInfo(.caret) as? WordTextInfo, let mark = info.equationMark() else {
+            module?.equations.forget()
+            super.caretMovement(gesture, unit)
+            return
+        }
+        module.equations.arrow(forward: gesture.keyName == "rightArrow", mark: mark, send: { gesture.send() }) { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .spoken: break
+            case .edge: Tones.edge(keySent: true, sound: self.appModule.playsNativeCaretBoundarySound)
+            case .outside: self.caretMoved(speak: .character, gesture: gesture, info: try? self.makeTextInfo(.caret))
+            }
+        }
+    }
+
     /// Arrowing onto a table: Word moves the caret into its first cell, and that cell's focus says the table, row,
     /// column and text. The page's own text there is only Word's stand-in ("Table, 6 Rows, 2 Columns, , "): say
     /// nothing for it, unless the focus stays on the page.
@@ -49,6 +69,8 @@ final class WordDocument: EditableText {
         let passedOver = unit == nil && config.general.macKeys && gesture.keyName == "rightArrow"
         announcePageIfChanged(info, readingBack: passedOver, lineEnd: WordPages.endsLine(key: gesture, macKeys: config.general.macKeys))
         super.caretMoved(speak: unit, gesture: gesture, info: info)
+        if unit == .line || unit == .paragraph, let module,
+           let mark = ((info ?? (try? makeTextInfo(.caret))) as? WordTextInfo)?.equationMark() { module.equations.prepare(mark: mark) }
     }
 
     /// The page, said as the caret arrives on a new one (NVDA and JAWS do; someone on AppleVis, 5 Oct 2026: there
